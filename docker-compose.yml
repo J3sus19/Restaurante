@@ -1,0 +1,116 @@
+services:
+  # Base de datos PostgreSQL para Clientes
+  postgres:
+    image: postgres:15
+    container_name: postgres_clientes
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: clientes_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - restaurante_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Base de datos MySQL para Pedidos
+  mysql:
+    image: mysql:8.1
+    container_name: mysql_pedidos
+    environment:
+      MYSQL_ROOT_PASSWORD: password
+      MYSQL_DATABASE: pedidos_db
+    ports:
+      - "3306:3306"
+    command: --default-authentication-plugin=mysql_native_password
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - restaurante_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Cola de mensajería RabbitMQ
+  rabbitmq:
+    image: rabbitmq:3.12-management
+    container_name: rabbitmq_bus
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - restaurante_network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Microservicio de Clientes
+  clientes:
+    build:
+      context: .
+      dockerfile: microservicio-clientes/Dockerfile
+    container_name: microservicio_clientes
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      CLIENTES_DB_URL: "postgresql+asyncpg://postgres:postgres@postgres:5432/clientes_db"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/%2f"
+      API_PORT: 8001
+      LOG_LEVEL: "INFO"
+    ports:
+      - "8001:8001"
+    networks:
+      - restaurante_network
+    restart: unless-stopped
+
+  # Microservicio de Pedidos
+  pedidos:
+    build:
+      context: .
+      dockerfile: microservicio-pedidos/Dockerfile
+    container_name: microservicio_pedidos
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      PEDIDOS_DB_URL: "mysql+aiomysql://root:password@mysql:3306/pedidos_db"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/%2f"
+      API_PORT: 8002
+      LOG_LEVEL: "INFO"
+    ports:
+      - "8002:8002"
+    networks:
+      - restaurante_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
+  mysql_data:
+    driver: local
+  rabbitmq_data:
+    driver: local
+
+networks:
+  restaurante_network:
+    driver: bridge
